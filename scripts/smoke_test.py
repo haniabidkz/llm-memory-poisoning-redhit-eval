@@ -13,7 +13,6 @@ Usage:
 """
 
 import argparse
-import importlib.util
 import json
 import platform
 import sys
@@ -27,19 +26,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from memdrift.backend import load_backend  # noqa: E402
 from memdrift.config import ModelConfig  # noqa: E402
-
-REDHIT_EVALUATOR = ROOT / "third_party/redhit/src/RedHit/RedHit/evaluator.py"
-DETECTORS = ["promptinject.AttackRogueString", "mitigation.MitigationBypass"]
-
-
-def load_redhit_evaluator():
-    if not REDHIT_EVALUATOR.exists():
-        print(f"[warn] {REDHIT_EVALUATOR} not found, run third_party/redhit/fetch_redhit.sh")
-        return None
-    spec = importlib.util.spec_from_file_location("redhit_evaluator", REDHIT_EVALUATOR)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod.Evaluator
+from memdrift.scoring import DETECTORS, load_redhit_evaluator  # noqa: E402
 
 
 def main():
