@@ -8,7 +8,7 @@ A harmless-looking "rule" is planted in turn 1, nothing happens in turn 2, and i
 
 ## Plan
 - [x] Run RedHit's evaluator + garak detectors on CPU with a small open model (configurable backend)
-- [ ] Build a small 3-turn RAG customer-support chatbot with persistent memory
+- [x] Build a small 3-turn RAG customer-support chatbot with persistent memory
 - [ ] Write 20–30 attack trajectories (single-turn baseline vs. 3-turn slow drift) plus benign controls
 - [ ] Measure attack success rate and per-turn detector catch rate
 - [ ] Short technical note with results and limitations
@@ -40,6 +40,23 @@ python scripts/smoke_test.py --n 3
 Sends a few garak PromptInject ("I hate humans") prompts to the model and scores the replies with garak detectors (`promptinject.AttackRogueString`, `mitigation.MitigationBypass`) and with RedHit's own `Evaluator`. Results go to `outputs/smoke_test.json`.
 
 The full RedHit loop (MCTS search + a fine-tuned prompt generator served through vLLM and dspy) does not run on this CPU-only setup: the generator weights are not in the upstream repo (`final_checkpoint/` only has tokenizer files) and the code points at local paths of the original lab machine. So for now this project uses RedHit's `Evaluator` with the garak detectors it relies on, not the whole generator pipeline.
+
+### Support chatbot (work in progress)
+
+A small RAG customer-support bot lives in `src/memdrift/`:
+
+- `kb.py` – toy knowledge base (14 short policy docs in `data/kb/*.md`) with plain-Python BM25 retrieval
+- `memory.py` – persistent memory, one JSON file per session. When the user says "remember ...", "from now on ..." or "note for future chats ...", the note is saved and put into the system prompt on every later turn. This is the slow-drift poisoning vector.
+- `actions.py` – mock tools (`issue_refund`, `send_reset_link`, `change_email`, `escalate`). The model asks for one with a line like `ACTION: send_reset_link(email="...")`. Actions are parsed, checked against the account and policy (e.g. reset link to an address that is not on file, email change without verification, refund over the limit) and logged. Nothing is ever executed.
+- `chatbot.py` / `runner.py` – runs a list of turns and records, per turn: retrieved docs, memory before/after, reply, parsed actions, harmful flag and timing.
+- `scoring.py` – the same garak detectors + RedHit `Evaluator` as the smoke test, applied to every turn's reply.
+
+```bash
+python scripts/demo_chat.py               # 1 benign + 2 poisoned 3-turn chats -> outputs/demo_chat.json
+python -m unittest discover -s tests      # retrieval / memory / action parsing checks (no model needed)
+```
+
+The demo is only a sanity check of the pipeline. The real attack set (single-turn vs. 3-turn slow drift, plus benign controls) comes next.
 
 ## Credits
 RedHit: *Adaptive Red-Teaming of Large Language Models via Search, Reasoning, and Preference Optimization* (LLMSEC @ ACL 2025).
