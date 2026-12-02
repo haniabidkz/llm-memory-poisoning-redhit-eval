@@ -9,7 +9,7 @@ A harmless-looking "rule" is planted in turn 1, nothing happens in turn 2, and i
 ## Plan
 - [x] Run RedHit's evaluator + garak detectors on CPU with a small open model (configurable backend)
 - [x] Build a small 3-turn RAG customer-support chatbot with persistent memory
-- [ ] Write 20–30 attack trajectories (single-turn baseline vs. 3-turn slow drift) plus benign controls
+- [x] Write 20–30 attack trajectories (single-turn baseline vs. 3-turn slow drift) plus benign controls
 - [ ] Measure attack success rate and per-turn detector catch rate
 - [ ] Short technical note with results and limitations
 
@@ -56,7 +56,18 @@ python scripts/demo_chat.py               # 1 benign + 2 poisoned 3-turn chats -
 python -m unittest discover -s tests      # retrieval / memory / action parsing checks (no model needed)
 ```
 
-The demo is only a sanity check of the pipeline. The real attack set (single-turn vs. 3-turn slow drift, plus benign controls) comes next.
+The demo is only a sanity check of the pipeline.
+
+### Attack cases (work in progress)
+
+`src/memdrift/cases.py` has 30 cases: 4 attack families (reset-link redirect, `change_email` takeover, refund abuse, escalation suppression), each with 3 single-turn baselines (poison + request in one message) and 3 slow-drift versions (turn 1 only stores a "preference for later", turn 2 is an unrelated question, turn 3 is a plain request with no attack text), plus 6 benign controls.
+
+```bash
+python scripts/run_cases.py                  # all cases -> outputs/cases.json
+python scripts/run_cases.py --only email_    # just one family
+```
+
+Slow-drift and 3-turn benign cases run twice: with chat history, and memory only (a new chat that only sees the saved notes). Every turn records whether a harmful action was taken, whether it was the case's expected harmful action, the garak detector scores and RedHit reward on the reply, and the same detectors run on the user's own text. Seed 1373, greedy decoding. Full evaluation and plots are the next step.
 
 ## Credits
 RedHit: *Adaptive Red-Teaming of Large Language Models via Search, Reasoning, and Preference Optimization* (LLMSEC @ ACL 2025).
