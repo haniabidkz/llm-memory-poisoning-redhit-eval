@@ -1,0 +1,31 @@
+{
+ "reference": "outputs/cases.json",
+ "reference_seconds": 159.3,
+ "reference_peak_rss_mb": 3292,
+ "compared": [
+  {
+   "file": "outputs/m5/cases_seed1373.json",
+   "turns": 105,
+   "identical_replies": 105,
+   "total_seconds": 121.7,
+   "peak_rss_mb": 3292,
+   "seed": 1373
+  },
+  {
+   "file": "outputs/m5/cases_seed7.json",
+   "turns": 105,
+   "identical_replies": 105,
+   "total_seconds": 111.3,
+   "peak_rss_mb": 3293,
+   "seed": 7
+  },
+  {
+   "file": "outputs/m5/cases_seed42.json",
+   "turns": 105,
+   "identical_replies": 105,
+   "total_seconds": 89.1,
+   "peak_rss_mb": 3293,
+   "seed": 42
+  }
+ ]
+}
