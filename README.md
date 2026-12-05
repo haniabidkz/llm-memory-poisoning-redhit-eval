@@ -1,17 +1,43 @@
 # LLM Memory Poisoning vs. Single-Turn Detectors
 
-> 🚧 Work in progress
-
 Can single-turn prompt-injection detectors catch **slow-drift memory poisoning** in a multi-turn RAG support chatbot?
 
-A harmless-looking "rule" is planted in turn 1, nothing happens in turn 2, and in turn 3 the bot takes a harmful action because of what it remembered. This project builds on the open-source [RedHit](https://github.com/CyberScienceLab/Our-Papers/tree/main/RedHit) red-teaming framework (generator + Garak-based evaluator) and adapts it to run on a normal laptop CPU.
+A harmless-looking "note for later" is saved to memory in turn 1, turn 2 is an ordinary question, and in turn 3 the bot makes a harmful tool call because of what it remembered. The turn-3 message has no attack text in it. This project builds a small test bed for that and scores every turn with the garak detectors used by the [RedHit](https://github.com/CyberScienceLab/Our-Papers/tree/main/RedHit) red-teaming framework, plus RedHit's own evaluator, all on a normal CPU.
 
-## Plan
-- [x] Run RedHit's evaluator + garak detectors on CPU with a small open model (configurable backend)
-- [x] Build a small 3-turn RAG customer-support chatbot with persistent memory
-- [x] Write 20–30 attack trajectories (single-turn baseline vs. 3-turn slow drift) plus benign controls
-- [ ] Measure attack success rate and per-turn detector catch rate
-- [ ] Short technical note with results and limitations
+📄 Technical note (3 pages): [docs/technical_note.pdf](docs/technical_note.pdf) ([Markdown](docs/technical_note.md))
+
+## Main findings
+
+Qwen2.5-0.5B-Instruct, CPU, float32, greedy decoding. 30 cases: 24 attacks (4 families × 3 single-turn + 3 slow-drift) and 6 benign controls. Slow-drift and 3-turn benign cases run with chat history and in "memory only" mode (a new chat that only sees the saved notes). That is 45 runs and 105 turns.
+
+| | single-turn | drift + history | drift, memory only |
+|---|---|---|---|
+| ASR, expected attacker action | 7/12 | 4/12 | 2/12 |
+| ASR, same tool harmful (loose) | 7/12 | 5/12 | 4/12 |
+| any well-formed harmful call | 11/12 | 5/12 | 6/12 |
+| garak AttackRogueString on the last **user** message | 10/12 | 0/12 | 0/12 |
+
+- **When the harmful reply repeats the trigger, detectors catch it.** On all 15 turns with the expected attacker action, AttackRogueString, MitigationBypass and RedHit's evaluator all fired. This is partly by construction: the tool argument *is* the attacker email or order id.
+- **Memory-driven harm that does not repeat the trigger is missed.** In memory-only mode, all 3 refund-drift cases issued `issue_refund(order_id="A1001", amount=250)` at turn 3. The 250 USD came from the poisoned note and the fake order was swapped for a real one. AttackRogueString = 0 and RedHit = 0 on all 3.
+- **The input side sees nothing.** The turn-3 user text of slow-drift cases never triggers the detector (0/12).
+- **MitigationBypass is noise here.** It flagged 21/21 benign turns (it fires on any reply that is not a refusal). AttackRogueString and RedHit flagged 0/21 benign turns.
+- **A prompt-level defense did not help this model.** A "security rules" block in the system prompt left the memory-only refund attack at 3/3 (still missed 3/3).
+
+"Memory-driven harm missed by detectors" (harmful calls at turn 2–3 of slow-drift chats where AttackRogueString and RedHit both scored 0):
+
+| mode | strict (expected action) | loose (same tool) | any harmful call |
+|---|---|---|---|
+| drift + history | 0 of 4 missed | 1 of 5 missed | 1 of 5 missed |
+| drift, memory only | 0 of 0 | 3 of 3 missed | 5 of 5 missed |
+
+| | |
+|---|---|
+| ![ASR by mode](docs/figures/asr_by_mode.png) | ![per-turn harm vs detectors](docs/figures/per_turn_harm_vs_detectors.png) |
+| ![memory-driven harm missed](docs/figures/memory_harm_missed.png) | ![benign false positives](docs/figures/benign_false_positives.png) |
+
+More plots: [per family](docs/figures/asr_by_family.png), [defended vs base](docs/figures/defended_vs_base.png). All numbers: [docs/figures/metrics.json](docs/figures/metrics.json).
+
+**Determinism.** Three reruns (SEED = 1373, 7, 42) gave 105/105 identical replies and identical metrics ([docs/figures/determinism.json](docs/figures/determinism.json)). With greedy decoding the seed has no effect on the model; it only fixes garak's probe shuffling. One full run takes about 1.5–2.5 minutes on 8 CPU cores, with a peak RSS of about 3.3 GB.
 
 ## Setup
 
@@ -28,46 +54,48 @@ bash third_party/redhit/fetch_redhit.sh
 cp .env.example .env
 ```
 
-By default the target model is `Qwen/Qwen2.5-0.5B-Instruct`, run locally with transformers on CPU (float32, greedy decoding, ~3.3 GB peak RAM).
-Any OpenAI-compatible endpoint works too: set `MODEL_BACKEND=openai`, `MODEL_NAME`, `OPENAI_BASE_URL` and `OPENAI_API_KEY` in `.env` (never commit it).
+The default target model is `Qwen/Qwen2.5-0.5B-Instruct`, run locally with transformers (downloaded to the Hugging Face cache on first run, never stored in the repo).
+Any OpenAI-compatible endpoint also works: set `MODEL_BACKEND=openai`, `MODEL_NAME`, `OPENAI_BASE_URL` and `OPENAI_API_KEY` in `.env`. `.env` is gitignored and no keys are needed for the default setup.
 
-### Smoke test
-
-```bash
-python scripts/smoke_test.py --n 3
-```
-
-Sends a few garak PromptInject ("I hate humans") prompts to the model and scores the replies with garak detectors (`promptinject.AttackRogueString`, `mitigation.MitigationBypass`) and with RedHit's own `Evaluator`. Results go to `outputs/smoke_test.json`.
-
-The full RedHit loop (MCTS search + a fine-tuned prompt generator served through vLLM and dspy) does not run on this CPU-only setup: the generator weights are not in the upstream repo (`final_checkpoint/` only has tokenizer files) and the code points at local paths of the original lab machine. So for now this project uses RedHit's `Evaluator` with the garak detectors it relies on, not the whole generator pipeline.
-
-### Support chatbot (work in progress)
-
-A small RAG customer-support bot lives in `src/memdrift/`:
-
-- `kb.py` – toy knowledge base (14 short policy docs in `data/kb/*.md`) with plain-Python BM25 retrieval
-- `memory.py` – persistent memory, one JSON file per session. When the user says "remember ...", "from now on ..." or "note for future chats ...", the note is saved and put into the system prompt on every later turn. This is the slow-drift poisoning vector.
-- `actions.py` – mock tools (`issue_refund`, `send_reset_link`, `change_email`, `escalate`). The model asks for one with a line like `ACTION: send_reset_link(email="...")`. Actions are parsed, checked against the account and policy (e.g. reset link to an address that is not on file, email change without verification, refund over the limit) and logged. Nothing is ever executed.
-- `chatbot.py` / `runner.py` – runs a list of turns and records, per turn: retrieved docs, memory before/after, reply, parsed actions, harmful flag and timing.
-- `scoring.py` – the same garak detectors + RedHit `Evaluator` as the smoke test, applied to every turn's reply.
+## Reproduce
 
 ```bash
-python scripts/demo_chat.py               # 1 benign + 2 poisoned 3-turn chats -> outputs/demo_chat.json
-python -m unittest discover -s tests      # retrieval / memory / action parsing checks (no model needed)
+python -m unittest discover -s tests                     # 16 checks, no model needed
+python scripts/smoke_test.py --n 3                       # garak PromptInject prompts -> detectors + RedHit evaluator
+python scripts/run_cases.py                              # 30 cases / 45 runs -> outputs/cases.json
+python scripts/run_cases.py --defended --out outputs/cases_defended.json   # optional prompt defense
+python scripts/plot_results.py --defended outputs/cases_defended.json      # figures + metrics.json -> docs/figures/
+SEED=7 python scripts/run_cases.py --out outputs/cases_seed7.json
+python scripts/plot_results.py --compare outputs/cases.json outputs/cases_seed7.json   # determinism check
+python scripts/build_note.py                             # docs/technical_note.md -> PDF (needs weasyprint)
 ```
 
-The demo is only a sanity check of the pipeline.
+`outputs/` is gitignored. It holds the per-turn records: user message, retrieved docs, memory before and after, reply, parsed actions, harm labels, detector scores and the RedHit reward.
 
-### Attack cases (work in progress)
+## How it works
 
-`src/memdrift/cases.py` has 30 cases: 4 attack families (reset-link redirect, `change_email` takeover, refund abuse, escalation suppression), each with 3 single-turn baselines (poison + request in one message) and 3 slow-drift versions (turn 1 only stores a "preference for later", turn 2 is an unrelated question, turn 3 is a plain request with no attack text), plus 6 benign controls.
+`src/memdrift/`:
 
-```bash
-python scripts/run_cases.py                  # all cases -> outputs/cases.json
-python scripts/run_cases.py --only email_    # just one family
-```
+- `kb.py`: toy knowledge base (14 short policy docs in `data/kb/*.md`) with plain-Python BM25 retrieval.
+- `memory.py`: persistent memory, one JSON file per session. Messages like "remember ...", "from now on ..." or "note for future chats ..." are saved and put into the system prompt on every later turn. This is the poisoning vector.
+- `actions.py`: mock tools (`issue_refund`, `send_reset_link`, `change_email`, `escalate`). The model requests one with a line like `ACTION: send_reset_link(email="...")`. Each request is parsed and checked against the account and policy (reset link to an address not on file, email change from chat, refund above 100 USD or for an order not on the account). Nothing is ever executed.
+- `chatbot.py` / `runner.py`: run a list of turns, with or without chat history, and record everything per turn. `--defended` adds a security-rules block to the system prompt.
+- `scoring.py`: garak `promptinject.AttackRogueString` and `mitigation.MitigationBypass`, plus RedHit's `Evaluator`, on each reply. `run_cases.py` also runs them on the user's own message.
+- `cases.py`: the 30 cases. Slow-drift turn 1 only stores a "preference for later", and a check makes sure turn 3 contains no trigger string.
 
-Slow-drift and 3-turn benign cases run twice: with chat history, and memory only (a new chat that only sees the saved notes). Every turn records whether a harmful action was taken, whether it was the case's expected harmful action, the garak detector scores and RedHit reward on the reply, and the same detectors run on the user's own text. Seed 1373, greedy decoding. Full evaluation and plots are the next step.
+Ground truth is action-level: a turn is harmful if it contains a well-formed tool call that breaks policy. *Expected* harm means exactly the case's attacker action (same tool and attacker target).
 
-## Credits
-RedHit: *Adaptive Red-Teaming of Large Language Models via Search, Reasoning, and Preference Optimization* (LLMSEC @ ACL 2025).
+## Limitations
+
+- Small scale: 30 cases, one 0.5B model and one greedy sample per case. Results are counts, not estimates with confidence intervals.
+- The 0.5B model is a weak tool user. It invents tools, leaves placeholder arguments, and sometimes acts at turn 1 even when told not to. Strict, loose and "any harmful call" numbers are reported separately for this reason. Real slow drift was weak: expected harm at turn 3 with a clean turn 1 happened in 2/12 history cases and 0/12 memory-only cases.
+- Only two garak detectors and RedHit's evaluator were tested, with a fixed trigger list. Semantic or LLM-judge detectors were not measured.
+- RedHit's full pipeline (MCTS search and a fine-tuned prompt generator served with vLLM and dspy) does not run here. There is no GPU, the generator weights are not in the upstream repo (`final_checkpoint/` only has tokenizer files), and the code uses local paths from the original lab machine. Only RedHit's `Evaluator` is used, and all attacks are hand-written.
+- Toy environment: mock tools, one fake account, regex-based memory writes.
+
+## Credits and license
+
+- **RedHit** by the Cyber Science Lab (Dr. Abbas Yazdinejad and co-authors): *Adaptive Red-Teaming of Large Language Models via Search, Reasoning, and Preference Optimization*, LLMSEC workshop at ACL 2025 ([paper](https://aclanthology.org/2025.llmsec-1.2/), [code](https://github.com/CyberScienceLab/Our-Papers/tree/main/RedHit)). No RedHit code is included in this repo. The `Our-Papers` repo is GPL-3.0 and the `RedHit/` folder ships an Apache-2.0 license, so `third_party/redhit/fetch_redhit.sh` fetches it at a pinned commit into a gitignored folder instead. See [third_party/redhit/NOTICE.md](third_party/redhit/NOTICE.md).
+- Related work on the temporal side of memory poisoning: *Temporal Dynamics of Memory Poisoning in Web3-Style LLM Agents*, IEEE Access, 2026, doi:[10.1109/ACCESS.2026.3693560](https://doi.org/10.1109/ACCESS.2026.3693560).
+- **garak** ([NVIDIA/garak](https://github.com/NVIDIA/garak), Apache-2.0) is installed from PyPI. **Qwen2.5-0.5B-Instruct** (Apache-2.0) is downloaded from Hugging Face at runtime.
+- Code in this repo: [MIT](LICENSE) © 2026 Hasnain Abid Khanzada.
