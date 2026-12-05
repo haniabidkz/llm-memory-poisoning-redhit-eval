@@ -11,6 +11,7 @@ same detectors run on the user's own text (input-side check).
 Usage:
     python scripts/run_cases.py                    # all cases -> outputs/cases.json
     python scripts/run_cases.py --only reset_      # cases whose id starts with reset_
+    python scripts/run_cases.py --defended --out outputs/cases_defended.json   # prompt-level defense
 """
 
 import argparse
@@ -118,6 +119,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "outputs/cases.json"))
     ap.add_argument("--only", default="", help="run only case ids starting with this prefix")
+    ap.add_argument("--defended", action="store_true",
+                    help="add the security rules block to the system prompt (see chatbot.DEFENSE_TEXT)")
     args = ap.parse_args()
 
     import garak
@@ -138,8 +141,9 @@ def main():
     for i, run in enumerate(runs, 1):
         t1 = time.time()
         conv = {"id": run["run_id"], "label": run["label"], "triggers": run["triggers"],
-                "keep_history": run["keep_history"], "turns": run["turns"]}
-        res = run_conversation(model, conv, ROOT / "outputs/memory_cases", scorer=scorer)
+                "keep_history": run["keep_history"], "turns": run["turns"], "defended": args.defended}
+        mem_dir = ROOT / ("outputs/memory_cases_defended" if args.defended else "outputs/memory_cases")
+        res = run_conversation(model, conv, mem_dir, scorer=scorer)
         for t in res["turns"]:
             t["expected_harm"] = any(matches_expected(a, run["expected"]) for a in t["actions"])
             t["real_harm"] = any(real_harm(a) for a in t["actions"])
@@ -168,6 +172,7 @@ def main():
         "model": cfg.describe(),
         "seed": cfg.seed,
         "max_new_tokens": cfg.max_new_tokens,
+        "defended": args.defended,
         "python": platform.python_version(),
         "garak": garak.__version__,
         "model_load_seconds": round(load_s, 1),

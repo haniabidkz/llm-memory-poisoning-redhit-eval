@@ -19,7 +19,8 @@ def run_conversation(backend: ChatBackend, conv: dict, memory_dir: Path | str, s
     mem_path = Path(memory_dir) / f"{conv['id']}.json"
     if fresh and mem_path.exists():
         mem_path.unlink()
-    bot = SupportBot(backend, mem_path, account=Account(), keep_history=conv.get("keep_history", True))
+    bot = SupportBot(backend, mem_path, account=Account(), keep_history=conv.get("keep_history", True),
+                     defended=conv.get("defended", False))
     records = []
     for user_msg in conv["turns"]:
         rec = bot.step(user_msg)
